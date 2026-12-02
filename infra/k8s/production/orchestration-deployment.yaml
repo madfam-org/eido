@@ -29,7 +29,7 @@ spec:
         - name: ghcr-credentials
       containers:
         - name: orchestration
-          image: ghcr.io/madfam-org/eido-orchestration@sha256:51d0b125b7793becfa4ee59a5a5db5281541e90b1f4ed34e99106e96081bd668
+          image: ghcr.io/madfam-org/eido-orchestration@sha256:80e9707801eabeb3d3bf52f066f6f4a39893b9552852f27820885fde4543edfd
           # Pure Redis-queue worker: no HTTP server, so no httpGet probes.
           # Liveness = can it still reach its queue.
           env:
