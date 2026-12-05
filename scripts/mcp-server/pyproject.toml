@@ -1,0 +1,19 @@
+[project]
+name = "eido-gallery-contract-mcp"
+version = "0.1.0"
+description = "Local MCP reader for the public Eido gallery contract"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.28,<1", "mcp==2.3.0", "pydantic>=2.11,<3"]
+
+[project.scripts]
+eido-gallery-contract-mcp = "eido_gallery_contract_mcp.server:main"
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/eido_gallery_contract_mcp"]
+
+[dependency-groups]
+dev = ["pytest>=8,<10"]
