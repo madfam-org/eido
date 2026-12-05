@@ -255,6 +255,10 @@ against an API that is configured with Janua. No sample dataset ships with
 this repo.
 
 ## 7. APIs & Ecosystem Handoff
+
+The [local gallery contract MCP](scripts/mcp-server/) reads the public schema's
+pagination and tag-filter metadata.
+
 Internal syndication webhook fired from Eido to Blueprint Harvester upon successful processing:
 
 ```bash
