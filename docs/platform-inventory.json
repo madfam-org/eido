@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "product": "eido",
+  "service": "eido",
+  "owner": "eido",
+  "coverage": "partial",
+  "source_revision": "334322b845214816088f7007a9867c2a86724fdd",
+  "observed_at": "2026-12-09T13:18:21+00:00",
+  "capabilities": [
+    {
+      "id": "capture-gallery",
+      "label": "Explorar la galería de capturas",
+      "job": "Examinar las tarjetas de captura de la galería.",
+      "audience": "platform_users",
+      "lifecycle": "implemented",
+      "evidence_url": "https://github.com/madfam-org/eido/blob/334322b845214816088f7007a9867c2a86724fdd/apps/web/src/app/page.tsx",
+      "surfaces": [
+        {
+          "kind": "browser",
+          "entry": "https://eido.cam/",
+          "action": "read",
+          "access": "anonymous",
+          "observed": "source_reviewed",
+          "evidence_url": "https://github.com/madfam-org/eido/blob/334322b845214816088f7007a9867c2a86724fdd/apps/web/src/app/page.tsx"
+        }
+      ],
+      "offers": []
+    },
+    {
+      "id": "gallery-contract",
+      "label": "Consultar el contrato de la galería",
+      "job": "Leer los campos públicos que describe el contrato de la galería.",
+      "audience": "platform_users",
+      "lifecycle": "implemented",
+      "evidence_url": "https://github.com/madfam-org/eido/blob/334322b845214816088f7007a9867c2a86724fdd/scripts/mcp-server/src/eido_gallery_contract_mcp/server.py",
+      "surfaces": [
+        {
+          "kind": "mcp",
+          "entry": "get_public_gallery_contract",
+          "action": "read",
+          "access": "local_client",
+          "observed": "source_reviewed",
+          "evidence_url": "https://github.com/madfam-org/eido/blob/334322b845214816088f7007a9867c2a86724fdd/scripts/mcp-server/src/eido_gallery_contract_mcp/server.py",
+          "setup": "scripts/mcp-server/README.md"
+        }
+      ],
+      "offers": []
+    }
+  ]
+}
