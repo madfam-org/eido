@@ -10,6 +10,7 @@ import useSWR from "swr";
 
 import SpzPoints, { useSpz } from "@/components/SpzPoints";
 import { authHeaders, getStoredToken } from "@/lib/januaToken";
+import { readViewerSettings, type ViewerSettings } from "@/lib/sceneTier";
 
 const fetcher = (url: string) => fetch(url).then((r) => r.json());
 
@@ -67,11 +68,11 @@ function SplatCloud({ url }: { url: string }) {
   return <SpzPoints cloud={cloud} />;
 }
 
-function Scene({ meshUrl, splatUrl }: { meshUrl: string; splatUrl: string }) {
+function Scene({ meshUrl, splatUrl, viewer }: { meshUrl: string; splatUrl: string; viewer: ViewerSettings }) {
   return (
     <>
       <ambientLight intensity={0.5} />
-      <directionalLight position={[5, 10, 5]} intensity={1.5} castShadow />
+      <directionalLight position={[5, 10, 5]} intensity={1.5} castShadow={viewer.shadows} />
       <Environment preset="studio" />
       {/* Real artifacts: prefer the .spz gaussian cloud, fall back to the
           reconstructed mesh. No placeholder geometry — an empty state is
@@ -87,12 +88,14 @@ function Scene({ meshUrl, splatUrl }: { meshUrl: string; splatUrl: string }) {
           </p>
         </Html>
       )}
+      {/* Reduced motion: no auto-rotation and no drift after a drag; the
+          viewport stays (sceneTier.js, tool mode). */}
       <OrbitControls
-        enableDamping
+        enableDamping={viewer.damping}
         dampingFactor={0.05}
         minDistance={1.5}
         maxDistance={8}
-        autoRotate
+        autoRotate={viewer.autoRotate}
         autoRotateSpeed={0.5}
       />
     </>
@@ -162,6 +165,10 @@ export default function CapturePage() {
   const [embedCopied, setEmbedCopied] = useState(false);
   const [likeLoading, setLikeLoading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  // What this device can draw, from the ecosystem's shared check
+  // (lib/sceneTier.js). Read in the browser only; null until then.
+  const [viewer, setViewer] = useState<ViewerSettings | null>(null);
+  useEffect(() => setViewer(readViewerSettings()), []);
 
   if (!tokenRead || isLoading) return <CapturePageSkeleton />;
   if (!capture) {
@@ -225,15 +232,19 @@ export default function CapturePage() {
       <div className="flex flex-1 overflow-hidden">
         {/* 3D Viewer — Left column */}
         <div className="flex-1 bg-[#060610] relative">
-          <Canvas
-            camera={{ position: [0, 0, 3], fov: 50 }}
-            className="w-full h-full"
-            shadows
-          >
-            <Suspense fallback={<Loader />}>
-              <Scene meshUrl={capture.mesh_url || ""} splatUrl={capture.splat_url || ""} />
-            </Suspense>
-          </Canvas>
+          {viewer?.draw && (
+            <Canvas
+              camera={{ position: [0, 0, 3], fov: 50 }}
+              className="w-full h-full"
+              dpr={viewer.dpr}
+              shadows={viewer.shadows}
+            >
+              <Suspense fallback={<Loader />}>
+                <Scene meshUrl={capture.mesh_url || ""} splatUrl={capture.splat_url || ""} viewer={viewer} />
+              </Suspense>
+            </Canvas>
+          )}
+          {viewer && !viewer.draw && <NoViewer onFiles={() => setActiveTab("info")} />}
 
           {/* Floating stat pills */}
           <div className="absolute bottom-4 left-4 flex gap-2 flex-wrap pointer-events-none">
@@ -408,6 +419,29 @@ export default function CapturePage() {
             )}
           </div>
         </aside>
+      </div>
+    </div>
+  );
+}
+
+/** The device cannot draw the 3D view: say so, and point to the capture's files. */
+function NoViewer({ onFiles }: { onFiles: () => void }) {
+  return (
+    <div className="absolute inset-0 flex items-center justify-center p-8">
+      <div className="max-w-sm space-y-3 text-center text-sm text-slate-400">
+        <p className="text-slate-200">This device cannot draw the 3D view.</p>
+        <p>
+          Drawing it needs WebGL2 on a graphics processor and enough memory. Here there is no
+          WebGL2, only a software renderer, or too little memory. Download the capture to open
+          it in another tool.
+        </p>
+        <button
+          type="button"
+          onClick={onFiles}
+          className="px-3 py-1.5 text-xs rounded-lg bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 transition-colors"
+        >
+          Download formats
+        </button>
       </div>
     </div>
   );

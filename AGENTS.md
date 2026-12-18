@@ -152,7 +152,9 @@ place.
 - Pipeline stages: `pytest services/spz-compress/tests/ services/media-prep/tests/`
 - Web: `cd apps/web && pnpm lint && pnpm tsc --noEmit && pnpm test`
 - No test is skipped or marked flaky. `apps/web` has no component tests; its
-  only test is the config guard.
+  tests are the config guard and the scene-tier check (`tests/scene-tier.test.mjs`:
+  the vendored `@madfam/scene-tier` is unedited, and the capture viewer's tool-mode
+  decision).
 - Prod: `curl https://api.eido.cam/health` and `https://eido.cam/api/health`
 
 ## Related repositories and contracts
