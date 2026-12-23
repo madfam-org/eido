@@ -27,7 +27,7 @@ spec:
         - name: ghcr-credentials
       containers:
         - name: api
-          image: ghcr.io/madfam-org/eido-api@sha256:c05f433ae9a04ede180045ddb2a2f0bd2ed237d69b7dbdc810032e2f4064bc54
+          image: ghcr.io/madfam-org/eido-api@sha256:8cb83046b1bcf489c8900f8eff86980b30b5e42d7ac4b12b301b33730ac70a17
           ports:
             - containerPort: 8000
           env:
