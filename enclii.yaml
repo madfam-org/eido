@@ -103,8 +103,13 @@ spec:
     - name: CDN_BASE_URL
       value: "https://cdn.eido.cam"
 
+  # Not on the public status page. Without this block Enclii would list every
+  # hostname below there. To list it, write the entries instead.
+  status:
+    enabled: false
   domains:
-    - domain: api.eido.cam
+    - name: api.eido.cam
+      port: 80
       tls: true
       tlsIssuer: cloudflare
 
@@ -160,8 +165,13 @@ spec:
     - name: NEXT_PUBLIC_JANUA_CLIENT_ID
       value: "eido-web"
 
+  # Not on the public status page. Without this block Enclii would list every
+  # hostname below there. To list it, write the entries instead.
+  status:
+    enabled: false
   domains:
-    - domain: eido.cam
+    - name: eido.cam
+      port: 80
       tls: true
       tlsIssuer: cloudflare
 
