@@ -37,7 +37,6 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-import boto3
 from geo import (
     GeoPrior,
     anchor_from_priors,
@@ -46,11 +45,12 @@ from geo import (
     hull_area_m2,
     parse_dji_srt,
 )
-from PIL import ExifTags, Image
+from PIL import ExifTags, Image, ImageOps, UnidentifiedImageError
+from pillow_heif import register_heif_opener
 
-S3_ENDPOINT = os.environ["S3_ENDPOINT"]
-S3_BUCKET = os.environ["S3_BUCKET"]
-S3_PREFIX = os.environ["S3_PREFIX"]
+S3_ENDPOINT = os.environ.get("S3_ENDPOINT", "")
+S3_BUCKET = os.environ.get("S3_BUCKET", "")
+S3_PREFIX = os.environ.get("S3_PREFIX", "")
 S3_FRAMES_PREFIX = os.environ.get("S3_FRAMES_PREFIX", "")
 OUTPUT_DIR = Path(os.environ.get("OUTPUT_DIR", "/work"))
 IMAGE_DIR = OUTPUT_DIR / "images"
@@ -63,8 +63,12 @@ FRAME_INTERVAL_S = float(os.environ.get("FRAME_INTERVAL_S", "0.5"))
 MAX_FRAMES = int(os.environ.get("MAX_FRAMES", "600"))
 MIN_IMAGES = int(os.environ.get("MIN_IMAGES", "3"))
 
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".tif", ".tiff", ".webp"}
-VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".m4v", ".mts", ".insv"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".tif", ".tiff", ".webp"}
+VIDEO_FORMATS = {
+    ".mp4": "mov", ".mov": "mov", ".m4v": "mov", ".insv": "mov",
+    ".mkv": "matroska", ".webm": "matroska", ".avi": "avi", ".mts": "mpegts",
+}
+VIDEO_EXTS = VIDEO_FORMATS.keys()
 ARCHIVE_EXTS = {".zip"}
 
 
@@ -73,6 +77,8 @@ def _log(msg: str) -> None:
 
 
 def _s3():
+    import boto3
+
     return boto3.client("s3", endpoint_url=S3_ENDPOINT, region_name="us-east-1")
 
 
@@ -126,16 +132,18 @@ def expand_archives(paths: list[Path]) -> list[Path]:
     return out
 
 
-def decode_video(path: Path, dest_dir: Path, start_index: int) -> list[Path]:
+def decode_video(path: Path, dest_dir: Path, start_index: int, image_format: str = "jpg") -> list[Path]:
     """Decode a video to stills with ffmpeg at FRAME_INTERVAL_S."""
     dest_dir.mkdir(parents=True, exist_ok=True)
-    pattern = str(dest_dir / f"{path.stem}_%05d.jpg")
+    pattern = str(dest_dir / f"{path.stem}_%05d.{image_format}")
     cmd = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error",
+        os.environ.get("FFMPEG", "ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-protocol_whitelist", "file,pipe", "-f", VIDEO_FORMATS[path.suffix.lower()],
         "-i", str(path),
+        "-map", "0:V:0",
         "-vf", f"fps=1/{FRAME_INTERVAL_S}",
         "-frames:v", str(MAX_FRAMES),
-        "-q:v", "2",
+        *(["-q:v", "2"] if image_format == "jpg" else []),
         "-start_number", str(start_index),
         pattern,
     ]
@@ -144,32 +152,42 @@ def decode_video(path: Path, dest_dir: Path, start_index: int) -> list[Path]:
     if result.returncode != 0:
         _log(f"WARNING: ffmpeg failed on {path.name}: {result.stderr[:300]}")
         return []
-    frames = sorted(dest_dir.glob(f"{path.stem}_*.jpg"))
+    frames = sorted(dest_dir.glob(f"{path.stem}_*.{image_format}"))
     _log(f"decoded {len(frames)} frames from {path.name}")
     return frames
 
 
-def normalize(paths: list[Path]) -> tuple[list[Path], list[GeoPrior]]:
+def normalize(
+    paths: list[Path], image_dir: Path = IMAGE_DIR, image_format: str = "jpg"
+) -> tuple[list[Path], list[GeoPrior]]:
     """Produce the image set, plus any priors that only the source media had.
 
     Video telemetry is the case that needs care: the GPS lives in a sibling
     `.SRT`, not in the decoded frames, so it has to be read here and mapped onto
     frames by index — after decoding there is nothing left to read it from.
     """
-    IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+    image_dir.mkdir(parents=True, exist_ok=True)
+    register_heif_opener()
     images: list[Path] = []
     video_priors: list[GeoPrior] = []
 
     srt_by_stem = {p.stem: p for p in paths if p.suffix.lower() == ".srt"}
 
-    for path in paths:
+    for index, path in enumerate(paths, start=1):
         ext = path.suffix.lower()
         if ext in IMAGE_EXTS:
-            dest = IMAGE_DIR / path.name
-            shutil.copy2(path, dest)
+            dest = image_dir / f"{index:04d}-{path.stem}.{image_format}"
+            try:
+                with Image.open(path, formats=("JPEG", "PNG", "HEIF", "TIFF", "WEBP")) as original:
+                    image = ImageOps.exif_transpose(original)
+                    image.convert("RGB").save(dest, quality=96, exif=image.getexif().tobytes())
+            except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+                dest.unlink(missing_ok=True)
+                _log(f"WARNING: could not normalize {path.name}: {exc}")
+                continue
             images.append(dest)
         elif ext in VIDEO_EXTS:
-            frames = decode_video(path, IMAGE_DIR, start_index=len(images) + 1)
+            frames = decode_video(path, image_dir, start_index=len(images) + 1, image_format=image_format)
             images.extend(frames)
             srt = srt_by_stem.get(path.stem)
             if srt and frames:
@@ -289,6 +307,8 @@ def upload_frames(images: list[Path]) -> None:
 
 
 def main() -> None:
+    if not all((S3_ENDPOINT, S3_BUCKET, S3_PREFIX)):
+        raise SystemExit("S3_ENDPOINT, S3_BUCKET and S3_PREFIX are required for S3 media prep.")
     _log(f"start — raw s3://{S3_BUCKET}/{S3_PREFIX} → {OUTPUT_DIR}")
 
     raw = download_raw()

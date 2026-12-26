@@ -33,7 +33,7 @@ function Gallery() {
     <main className="min-h-screen">
       {/* ── Hero Header ─────────────────────────────────────────────────── */}
       <header className="relative px-8 pt-16 pb-12 border-b border-white/5">
-        <div className="max-w-7xl mx-auto flex items-end justify-between">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-end justify-between gap-5">
           <div>
             <motion.div
               initial={{ opacity: 0, y: 20 }}
@@ -67,8 +67,15 @@ function Gallery() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ delay: 0.3 }}
-            className="flex gap-3"
+            className="flex flex-wrap gap-3"
           >
+            <Link
+              href="/qa"
+              prefetch={false}
+              className="inline-flex min-h-11 items-center rounded-lg border border-white/10 px-4 py-2 text-sm font-semibold text-slate-200 transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+            >
+              Metric QA
+            </Link>
             <Link
               href="/capture/new"
               className="px-5 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-white text-sm font-semibold transition-colors"

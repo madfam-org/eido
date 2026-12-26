@@ -53,16 +53,19 @@ jobs:
           python-version: "3.11"
 
       - name: Install deps
-        run: pip install numpy pytest
+        run: pip install -r services/metric-qa/requirements-test.txt 'pillow>=10.3.0' pillow-heif
 
       - name: Test spz-compress
         run: pytest services/spz-compress/tests/ -v
 
-      # media-prep's geo module decides whether a capture is georeferenced at
-      # all, which gates the entire Eido→Factlas seam. Pure functions — no
-      # ffmpeg, S3 or COLMAP needed to run them.
-      - name: Test media-prep (georeference extraction)
+      - name: Test media prep and georeference extraction
         run: pytest services/media-prep/tests/ -v
+
+      - name: Test SfM and Gaussian training stage contracts
+        run: pytest services/colmap-sfm/tests/ services/gaussian-splatting/tests/ -v
+
+      - name: Test capture-to-CAD metric QA
+        run: pytest services/metric-qa/tests/ -v
 
   test-web:
     name: Web — Lint & Build Check
@@ -484,7 +487,7 @@ jobs:
   deploy:
     name: Pin digests (ArgoCD deploys)
     runs-on: ubuntu-24.04
-    needs: [build-api, build-web, build-orchestration]
+    needs: [test-services, build-api, build-web, build-orchestration]
     if: github.ref == 'refs/heads/main'
     permissions:
       contents: write

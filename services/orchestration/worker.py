@@ -170,6 +170,7 @@ async def _run_pipeline(job: dict[str, Any]) -> PipelineResult:
         image="eido/colmap-sfm:latest",
         env={"S3_ENDPOINT": S3_ENDPOINT, "S3_BUCKET": S3_BUCKET_RAW, "S3_PREFIX": raw_prefix},
         volumes={work_dir: "/work"},
+        gpus=False,
     )
     if sfm_result.returncode != 0:
         return PipelineResult(error=f"SfM failed: {sfm_result.stderr[:500]}", geo=geo)

@@ -1,6 +1,6 @@
 # Eido Deployment & Provisioning
 
-> Last Updated: 2026-10-01
+> Last Updated: 2026-12-08
 >
 > Enclii-first. Every production mutation goes through the Enclii web/API/CLI;
 > the raw Cloudflare/Porkbun calls in `ops/provision.sh` are one-time platform
@@ -14,13 +14,11 @@ Two layers, very different states:
   the three services; `infra/k8s/production/` carries the deployed manifests
   (ArgoCD-reconciled); `ops/provision.sh` is the as-built provisioning record.
   The API and web **shells** go live with green CI on `main`.
-- **Product — pre-alpha (~15–20%).** The web viewer decodes `.spz` and `.glb`
-  (MVP, see Gaps #3), but it is stuck on its loading fallback because of a CSP
-  bug (see [Web image and CSP posture](#web-image-and-csp-posture)). The capture
-  pipeline does not yet produce output (the 3DGS stage is a stub and there is
-  no GPU node), so captures never reach `READY`. Bringing
-  a *working* product live is engineering beyond provisioning — see
-  [Gaps](#gaps-blocking-a-working-product).
+- **Product — pre-alpha.** The local capture viewer has in-scene lighting, a
+  retry path and mesh fallback. The [local reconstruction workflow](local-splat-capture.md)
+  handles stills and video and selects the COLMAP component used by Splatfacto.
+  The two smoke fixtures each registered all 11 views on CPU. CUDA training
+  and hosted capture completion remain open. See [the deployment gaps](#gaps-blocking-a-working-product).
 
 ## Topology
 
@@ -29,7 +27,7 @@ Two layers, very different states:
 | `eido.cam` | Next.js gallery (`eido-web`, :3000) | Enclii → Cloudflare Tunnel |
 | `api.eido.cam` | FastAPI (`eido-api`, :8000) | Enclii → Cloudflare Tunnel |
 | `cdn.eido.cam` | Splat/mesh/thumbnail assets | Cloudflare **R2 custom domain** (`eido-cdn-production`) — *not* the API |
-| — | GPU pipeline dispatcher (`eido-orchestration`) | Redis-queue worker → Vast.ai GPUs |
+| — | Pipeline dispatch (`eido-orchestration`) | Redis-queue worker. Hosted GPU execution requires a worker adapter. |
 
 DNS: `eido.cam` is registered at **Porkbun** and delegated to **Cloudflare**
 nameservers (full edge + Tunnel), matching the rest of the ecosystem.
@@ -67,10 +65,9 @@ moving to Ubuntu 26 on 2026-10-19.
   in CI. To spot-check production:
   `curl -s -o /dev/null -w '%{http_code}\n' 'https://eido.cam/_next/image?url=%2Ficon.svg&w=64&q=75'`
   should print `404`.
-- **Known bug:** the CSP `connect-src` does not allow `raw.githack.com`, where
-  drei's `<Environment preset="studio">` fetches its HDR, so the capture viewer
-  never leaves its loading fallback. Fix it by self-hosting the HDR, not by
-  widening the CSP.
+- **Capture scene:** the local viewer lights its scene without a remote HDR.
+  Confirm loading, fallback and retry behavior against the exact deployed image
+  after releasing the viewer change. Keep the existing CSP.
 
 ## Provisioning (one-shot, as-built 2026-07-10)
 
@@ -125,13 +122,13 @@ enclii logs eido-api -f
 
 Provisioning brings up *shells*. Remaining product engineering:
 
-1. **Real 3DGS training** — `services/gaussian-splatting` still shells out to a
-   nonexistent `gsplat.train` module; wire a real trainer (gsplat
-   simple_trainer / nerfstudio splatfacto) and produce `point_cloud.ply`.
-   Also: the four pipeline images (`eido/colmap-sfm`, `eido/gaussian-splatting`,
-   `eido/splat-to-mesh`, `eido/spz-compress`) are not published anywhere yet —
-   GHCR publishing + the GPU-host bootstrap that pulls them belong to this
-   work.
+1. **CUDA verification and hosted dispatch.** `services/gaussian-splatting`
+   invokes Splatfacto and exports `point_cloud.ply` plus its dataparser
+   transform. Verify both acquisition paths through SPZ on an authorized CUDA
+   workstation. Hosted release still needs signed pipeline images and a GPU
+   job adapter that can run them. The current worker expects Docker and a
+   shared work directory. Preserve the private-media access boundary when
+   adding hosted artifact delivery. [Local runbook](local-splat-capture.md)
 2. ~~`.spz` compression~~ — **done 2026-07-10**: `services/spz-compress`
    (pure-numpy SPZ v2 encoder, reference-conformance tests) runs as pipeline
    stage 4; the worker reports `processing_compress` and `gaussian_count`.

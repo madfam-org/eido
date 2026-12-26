@@ -30,12 +30,16 @@ async function gunzip(buf: ArrayBuffer): Promise<ArrayBuffer> {
 
 export async function decodeSpz(buf: ArrayBuffer): Promise<SpzCloud> {
   const raw = await gunzip(buf);
+  if (raw.byteLength < 16) throw new Error("incomplete SPZ header");
   const view = new DataView(raw);
   const magic = view.getUint32(0, true);
   const version = view.getUint32(4, true);
   if (magic !== SPZ_MAGIC) throw new Error("not an SPZ file");
   if (version !== 2 && version !== 3) throw new Error(`unsupported SPZ version ${version}`);
   const n = view.getUint32(8, true);
+  if (n === 0 || n > Math.floor((raw.byteLength - 16) / 13)) {
+    throw new Error("incomplete SPZ point data");
+  }
   const fracBits = view.getUint8(13);
   const bytes = new Uint8Array(raw);
 
@@ -102,20 +106,19 @@ export function useSpz(url: string | null | undefined) {
 
   useEffect(() => {
     if (!url) return;
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     setCloud(null);
     setError(null);
-    fetch(url)
+    fetch(url, { signal })
       .then((r) => {
         if (!r.ok) throw new Error(`fetch ${r.status}`);
         return r.arrayBuffer();
       })
       .then(decodeSpz)
-      .then((c) => !cancelled && setCloud(c))
-      .catch((e) => !cancelled && setError(String(e?.message ?? e)));
-    return () => {
-      cancelled = true;
-    };
+      .then((c) => !signal.aborted && setCloud(c))
+      .catch((e) => !signal.aborted && setError(String(e?.message ?? e)));
+    return () => controller.abort();
   }, [url]);
 
   return { cloud, error };

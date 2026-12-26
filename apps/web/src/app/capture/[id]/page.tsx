@@ -1,11 +1,11 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Component, type ReactNode, Suspense, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { Canvas } from "@react-three/fiber";
-import { OrbitControls, Environment, Html, useProgress, useGLTF, Center } from "@react-three/drei";
-import { motion, AnimatePresence } from "framer-motion";
+import { OrbitControls, Html, useProgress, useGLTF, Center } from "@react-three/drei";
+import { motion } from "framer-motion";
 import useSWR from "swr";
 
 import SpzPoints, { useSpz } from "@/components/SpzPoints";
@@ -55,13 +55,19 @@ function MeshModel({ url }: { url: string }) {
   );
 }
 
-function SplatCloud({ url }: { url: string }) {
+function SplatCloud({ url, meshUrl }: { url: string; meshUrl: string }) {
   const { cloud, error } = useSpz(url);
   if (error) {
+    if (!meshUrl) throw new Error("Splat could not be opened.");
     return (
-      <Html center>
-        <p className="text-xs text-rose-400 whitespace-nowrap">Splat load failed: {error}</p>
-      </Html>
+      <>
+        <MeshModel url={meshUrl} />
+        <Html position={[0, -1, 0]} center>
+          <p role="status" className="whitespace-nowrap rounded-md bg-slate-950 px-3 py-1.5 text-xs text-slate-200">
+            Showing the mesh because the splat could not be opened.
+          </p>
+        </Html>
+      </>
     );
   }
   if (!cloud) return <Loader />;
@@ -71,22 +77,12 @@ function SplatCloud({ url }: { url: string }) {
 function Scene({ meshUrl, splatUrl, viewer }: { meshUrl: string; splatUrl: string; viewer: ViewerSettings }) {
   return (
     <>
-      <ambientLight intensity={0.5} />
+      <hemisphereLight args={["#f0f6ff", "#596076", 1.3]} />
       <directionalLight position={[5, 10, 5]} intensity={1.5} castShadow={viewer.shadows} />
-      <Environment preset="studio" />
-      {/* Real artifacts: prefer the .spz gaussian cloud, fall back to the
-          reconstructed mesh. No placeholder geometry — an empty state is
-          more honest than a torus knot. */}
       {splatUrl ? (
-        <SplatCloud url={splatUrl} />
-      ) : meshUrl ? (
-        <MeshModel url={meshUrl} />
+        <SplatCloud url={splatUrl} meshUrl={meshUrl} />
       ) : (
-        <Html center>
-          <p className="text-xs text-slate-500 whitespace-nowrap">
-            No 3D artifacts yet — capture is still processing.
-          </p>
-        </Html>
+        <MeshModel url={meshUrl} />
       )}
       {/* Reduced motion: no auto-rotation and no drift after a drag; the
           viewport stays (sceneTier.js, tool mode). */}
@@ -99,6 +95,67 @@ function Scene({ meshUrl, splatUrl, viewer }: { meshUrl: string; splatUrl: strin
         autoRotateSpeed={0.5}
       />
     </>
+  );
+}
+
+class ViewerBoundary extends Component<{ children: ReactNode; retry: () => void }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    return this.state.failed ? (
+      <ViewerUnavailable
+        message="The 3D artifact couldn’t be opened. Try again or use Download to inspect an export."
+        retry={this.props.retry}
+      />
+    ) : this.props.children;
+  }
+}
+
+function ViewerUnavailable({ message, retry }: { message: string; retry: () => void }) {
+  return (
+    <div role="alert" className="grid h-full min-h-72 place-content-center px-6 text-center">
+      <h2 className="text-lg font-semibold text-white">3D viewer unavailable</h2>
+      <p className="mt-2 max-w-sm text-sm leading-relaxed text-slate-300">{message}</p>
+      <button type="button" className="mx-auto mt-4 min-h-11 rounded-lg border border-white/15 px-4 text-sm font-semibold text-slate-100 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400" onClick={retry}>
+        Retry viewer
+      </button>
+    </div>
+  );
+}
+
+function CaptureViewer({ meshUrl, splatUrl, viewer }: { meshUrl: string; splatUrl: string; viewer: ViewerSettings }) {
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => {
+    if (meshUrl) useGLTF.clear(meshUrl);
+    setAttempt(n => n + 1);
+  };
+  if (!meshUrl && !splatUrl) {
+    return (
+      <p role="status" className="grid h-full min-h-72 place-content-center px-6 text-center text-sm text-slate-300">
+        There are no 3D artifacts available for this capture yet.
+      </p>
+    );
+  }
+  return (
+    <ViewerBoundary key={attempt} retry={retry}>
+      <Canvas
+        camera={{ position: [0, 0, 3], fov: 50 }}
+        className="w-full h-full"
+        dpr={viewer.dpr}
+        shadows={viewer.shadows}
+        fallback={
+          <ViewerUnavailable message="A compatible WebGL context is required. You can still inspect a downloaded export." retry={retry} />
+        }
+      >
+        <Suspense fallback={<Loader />}>
+          <Scene meshUrl={meshUrl} splatUrl={splatUrl} viewer={viewer} />
+        </Suspense>
+      </Canvas>
+    </ViewerBoundary>
   );
 }
 
@@ -148,9 +205,10 @@ export default function CapturePage() {
   useEffect(() => setToken(getStoredToken()), []);
   const tokenRead = token !== undefined;
 
-  const { data: capture, error, isLoading } = useSWR(
+  const { data: capture, error, isLoading, mutate } = useSWR(
     params.id && tokenRead ? [`/api/v1/captures/${params.id}`, token] : null,
-    authFetcher
+    authFetcher,
+    { shouldRetryOnError: (failure: Error) => !(failure instanceof FetchError && failure.status === 404) },
   );
   const { data: annotations } = useSWR(
     params.id && tokenRead ? [`/api/v1/social/captures/${params.id}/annotations`, token] : null,
@@ -173,8 +231,21 @@ export default function CapturePage() {
   if (!tokenRead || isLoading) return <CapturePageSkeleton />;
   if (!capture) {
     const status = error instanceof FetchError ? error.status : undefined;
-    if (status !== undefined && status !== 404) {
-      return <div className="p-8 text-slate-400">Could not load this capture (HTTP {status}).</div>;
+    if (error && status !== 404) {
+      return (
+        <main className="mx-auto max-w-xl px-5 py-12">
+          <Link href="/" className="text-sm text-slate-300 hover:text-white">Capture gallery</Link>
+          <h1 className="mt-6 text-xl font-semibold text-white">Couldn’t load the capture</h1>
+          <p role="alert" className="mt-2 text-sm text-slate-300">The request failed. Try again to reopen the capture.</p>
+          <button
+            type="button"
+            onClick={() => void mutate()}
+            className="mt-4 min-h-11 rounded-lg border border-white/15 px-4 text-sm font-semibold text-slate-100 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+          >
+            Retry capture
+          </button>
+        </main>
+      );
     }
     return <CaptureNotFound hasToken={Boolean(token)} />;
   }
@@ -229,20 +300,16 @@ export default function CapturePage() {
         </div>
       </nav>
 
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 flex-col md:flex-row md:overflow-hidden">
         {/* 3D Viewer — Left column */}
-        <div className="flex-1 bg-[#060610] relative">
+        <div className="relative h-[min(62vh,38rem)] min-h-80 shrink-0 bg-[#060610] md:h-auto md:min-h-[calc(100vh-4rem)] md:flex-1">
           {viewer?.draw && (
-            <Canvas
-              camera={{ position: [0, 0, 3], fov: 50 }}
-              className="w-full h-full"
-              dpr={viewer.dpr}
-              shadows={viewer.shadows}
-            >
-              <Suspense fallback={<Loader />}>
-                <Scene meshUrl={capture.mesh_url || ""} splatUrl={capture.splat_url || ""} viewer={viewer} />
-              </Suspense>
-            </Canvas>
+            <CaptureViewer
+              key={params.id}
+              viewer={viewer}
+              meshUrl={capture.mesh_url || ""}
+              splatUrl={capture.splat_url || ""}
+            />
           )}
           {viewer && !viewer.draw && <NoViewer onFiles={() => setActiveTab("info")} />}
 
@@ -265,7 +332,7 @@ export default function CapturePage() {
         </div>
 
         {/* Sidebar — Right column */}
-        <aside className="w-80 flex flex-col border-l border-white/5 bg-[#0d0d18] overflow-y-auto">
+        <aside className="flex w-full flex-col border-t border-white/5 bg-[#0d0d18] md:w-80 md:border-l md:border-t-0 md:overflow-y-auto">
           {/* Title block */}
           <div className="p-6 border-b border-white/5">
             <h1 className="text-lg font-semibold text-white leading-tight">{capture.title}</h1>
