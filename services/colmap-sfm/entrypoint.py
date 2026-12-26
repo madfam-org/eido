@@ -13,15 +13,15 @@ Eido is the only product holding both the camera poses and the GPS priors.
 """
 import os
 import shutil
+import sqlite3
+import struct
 import subprocess
 import sys
 from pathlib import Path
 
-import boto3
-
-S3_ENDPOINT = os.environ["S3_ENDPOINT"]
-S3_BUCKET = os.environ["S3_BUCKET"]
-S3_PREFIX = os.environ["S3_PREFIX"]
+S3_ENDPOINT = os.environ.get("S3_ENDPOINT", "")
+S3_BUCKET = os.environ.get("S3_BUCKET", "")
+S3_PREFIX = os.environ.get("S3_PREFIX", "")
 INPUT_DIR = Path(os.environ["INPUT_DIR"])
 OUTPUT_DIR = Path(os.environ["OUTPUT_DIR"])
 #: media-prep writes geo_ref.txt beside the images when >=3 frames carry a fix.
@@ -49,6 +49,11 @@ def ensure_images() -> int:
     if existing >= MIN_IMAGES:
         print(f"[SfM] Using {existing} normalized frames from {INPUT_DIR}")
         return existing
+
+    if not all((S3_ENDPOINT, S3_BUCKET, S3_PREFIX)):
+        raise SystemExit(f"[SfM] Need {MIN_IMAGES} prepared images, found {existing}")
+
+    import boto3
 
     print(f"[SfM] {INPUT_DIR} has {existing} images — falling back to S3 {S3_PREFIX}")
     INPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -82,36 +87,37 @@ def _run(stage_name: str, cmd: list[str]) -> None:
         sys.exit(result.returncode)
 
 
-def _sparse_model_dir() -> Path | None:
-    """COLMAP writes each reconstruction to <output>/0, <output>/1, ...
-
-    Only numeric subdirectories are models. The previous check accepted *any*
-    subdirectory, so an unrelated sibling directory on the shared volume counted
-    as a successful reconstruction — a false green.
-    """
+def sparse_model() -> tuple[Path, int] | None:
+    """Choose the complete component with the most registered camera images."""
     if not OUTPUT_DIR.is_dir():
         return None
-    models = sorted(
-        (d for d in OUTPUT_DIR.iterdir() if d.is_dir() and d.name.isdigit()),
-        key=lambda d: int(d.name),
-    )
-    return models[0] if models else None
+    candidates = []
+    for model in OUTPUT_DIR.iterdir():
+        if not model.is_dir() or not model.name.isascii() or not model.name.isdigit():
+            continue
+        files = [model / f"{name}.bin" for name in ("cameras", "images", "points3D")]
+        if not all(path.is_file() and path.stat().st_size > 8 for path in files):
+            continue
+        with files[1].open("rb") as stream:
+            registered, = struct.unpack("<Q", stream.read(8))
+        if registered >= MIN_IMAGES:
+            candidates.append((model, registered))
+    return max(candidates, key=lambda entry: (entry[1], -int(entry[0].name)), default=None)
 
 
-def run_colmap() -> None:
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    db_path = OUTPUT_DIR / "database.db"
-
+def _cli_reconstruction(db_path: Path, matcher: str, single_camera: str) -> None:
     _run("Feature extraction", [
         "colmap", "feature_extractor",
         "--database_path", str(db_path),
         "--image_path", str(INPUT_DIR),
-        "--ImageReader.single_camera", "1",
+        "--ImageReader.single_camera", single_camera,
         "--SiftExtraction.use_gpu", "0",
     ])
-    _run("Sequential matching", [
-        "colmap", "sequential_matcher",
+    _require_feature_views(db_path)
+    _run(f"{matcher.capitalize()} matching", [
+        "colmap", f"{matcher}_matcher",
         "--database_path", str(db_path),
+        "--SiftMatching.use_gpu", "0",
     ])
     _run("Sparse reconstruction", [
         "colmap", "mapper",
@@ -120,14 +126,54 @@ def run_colmap() -> None:
         "--output_path", str(OUTPUT_DIR),
     ])
 
-    model = _sparse_model_dir()
-    if model is None:
-        print("[SfM] ERROR: COLMAP produced no sparse model.", file=sys.stderr)
+
+def _python_reconstruction(db_path: Path, matcher: str, single_camera: str) -> None:
+    """Run the equivalent COLMAP steps on a host with the native Python wheel."""
+    try:
+        import pycolmap
+    except ImportError as error:
+        raise RuntimeError("Install COLMAP or the pycolmap==3.12.5 CPU wheel") from error
+
+    device = pycolmap.Device.cpu
+    camera = pycolmap.CameraMode.SINGLE if single_camera == "1" else pycolmap.CameraMode.AUTO
+    pycolmap.extract_features(str(db_path), str(INPUT_DIR), camera_mode=camera, device=device,
+                              sift_options=pycolmap.SiftExtractionOptions(num_threads=4))
+    _require_feature_views(db_path)
+    match = pycolmap.match_exhaustive if matcher == "exhaustive" else pycolmap.match_sequential
+    match(str(db_path), device=device, sift_options=pycolmap.SiftMatchingOptions(num_threads=4))
+    pycolmap.incremental_mapping(str(db_path), str(INPUT_DIR), str(OUTPUT_DIR))
+
+
+def _require_feature_views(db_path: Path) -> None:
+    with sqlite3.connect(db_path) as db:
+        usable, = db.execute("SELECT count(*) FROM keypoints WHERE rows > 0").fetchone()
+    if usable < MIN_IMAGES:
+        raise SystemExit(
+            f"[SfM] Only {usable} views have features. Check decoder support (try PNG) and image texture."
+        )
+
+
+def run_colmap() -> Path:
+    matcher = os.environ.get("SFM_MATCHER", "sequential")
+    single_camera = os.environ.get("SFM_SINGLE_CAMERA", "1")
+    if matcher not in {"sequential", "exhaustive"} or single_camera not in {"0", "1"}:
+        raise ValueError("Use a sequential or exhaustive matcher and SFM_SINGLE_CAMERA=0 or 1")
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    db_path = OUTPUT_DIR / "database.db"
+    reconstruct = _cli_reconstruction if shutil.which("colmap") else _python_reconstruction
+    reconstruct(db_path, matcher, single_camera)
+
+    selected = sparse_model()
+    if selected is None:
+        print("[SfM] ERROR: No connected reconstruction registered at least three views.", file=sys.stderr)
         sys.exit(1)
-    print(f"[SfM] Reconstruction complete: {model}")
+    model, registered = selected
+    (OUTPUT_DIR / "selected-model.txt").write_text(f"{model.name}\n")
+    print(f"[SfM] Registered {registered}/{_count_images(INPUT_DIR)} images in {model}")
+    return model
 
 
-def georegister() -> None:
+def georegister(model: Path) -> None:
     """Align the sparse model to the GPS priors, in place.
 
     Skipped — not failed — when there are no priors: an un-georeferenced capture
@@ -136,12 +182,12 @@ def georegister() -> None:
     good, it is simply not earth-framed, and the emitted marker says so rather
     than letting a caller assume alignment happened.
     """
-    model = _sparse_model_dir()
-    if model is None:
-        return
-
     if not GEO_REF.is_file():
         print("[SfM] No GPS references — skipping georegistration (capture stays local-frame)")
+        return
+
+    if not shutil.which("colmap"):
+        print("[SfM] GPS alignment requires the COLMAP CLI. The model stays in the capture frame.")
         return
 
     reference_count = sum(1 for line in GEO_REF.read_text().splitlines() if line.strip())
@@ -191,8 +237,7 @@ def georegister() -> None:
 def main() -> None:
     print(f"[SfM] Starting pipeline — Input: {INPUT_DIR}, Output: {OUTPUT_DIR}")
     ensure_images()
-    run_colmap()
-    georegister()
+    georegister(run_colmap())
 
 
 if __name__ == "__main__":

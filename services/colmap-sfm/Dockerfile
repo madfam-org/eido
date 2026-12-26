@@ -1,17 +1,11 @@
-FROM nvidia/cuda:12.2.2-base-ubuntu22.04
+FROM ubuntu:22.04
 
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y \
-    python3-pip cmake git wget \
-    libgoogle-glog-dev libgflags-dev \
-    libatlas-base-dev libeigen3-dev \
-    libsuitesparse-dev libfreeimage-dev \
-    libmetis-dev libboost-all-dev \
-    libcgal-dev libflann-dev \
-    colmap \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3-pip colmap \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip3 install --no-cache-dir boto3 numpy pillow
+RUN pip3 install --no-cache-dir boto3
 
 WORKDIR /app
 COPY entrypoint.py .

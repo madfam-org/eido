@@ -25,19 +25,21 @@ Read Sections 1–4 below as vision; this section is the truth.
 
 **What does not work yet:**
 
-- **The reconstruction pipeline does not run.** No GPU node exists in the
-  cluster; the orchestration worker shells `docker run --gpus all` from a
-  CPU-only pod, and the 3DGS trainer invokes a module that does not exist. No
-  capture has produced a real `.spz` in production. media-prep is deliberately
-  CPU-only so a capture is still normalized and georeferenced without it.
+- **Hosted reconstruction is unfinished.** The last recorded cluster setup
+  has no GPU worker and invokes Docker from a CPU-only pod. No production
+  capture has produced a real `.spz`. The [local workflow](docs/local-splat-capture.md)
+  prepares stills, videos and direct media URLs, then uses a CUDA workstation
+  for Splatfacto training and SPZ export. Production dispatch still needs verification.
 - **R2 storage and the Janua M2M service client are unprovisioned** as of the
   last recorded check (2026-07-10). Until they are, uploads and the Factlas
   handoff cannot complete in production regardless of the code.
 - **Not built**, despite the repo structure in Section 5: the iOS/Android
   capture apps (`apps/mobile-ios`, `apps/mobile-android`), the `packages/`
   libraries (`r3f-splat-viewer`, `eido-sdk`), and `ops/terraform`.
-- **The 3D viewer does not finish loading** (known bug, not yet fixed): see
-  [Known issues](#known-issues).
+
+The local viewer uses same-origin lighting and recovers from a failed capture or asset load.
+The [metric QA workflow](docs/metric-qa.md) runs on protected local evidence and adds
+calibrated depth fusion, CAD comparison and browser-side report review.
 
 Everything still pending, with priorities, is in one list:
 [Roadmap → Pending work](#pending-work).
@@ -76,15 +78,6 @@ smoke for it.
 
 ## Known issues
 
-- **3D viewer stuck on its loading fallback.** `/capture/[id]` renders drei's
-  `<Environment preset="studio" />`. drei fetches that HDR from
-  `https://raw.githack.com/pmndrs/drei-assets/…`, but the CSP `connect-src` in
-  `next.config.js` does not allow that origin. The HDR never loads, and the
-  `<Suspense>` around the scene stays on `<Loader />`. Possible fixes: self-host
-  the HDR under `public/` and pass `files=`, serve it from `cdn.eido.cam`, or
-  drop `<Environment>`. Widening the CSP to a third-party CDN is the weakest
-  option. This bug is documented only; it has not been fixed. Tracked in
-  [Pending work](#pending-work).
 - `next lint` prints a deprecation notice on Next 15; it still works on 15.x.
 - `postcss@8.4.31`, pinned exactly by `next@15.5.27`, still shows up in
   `pnpm audit`. It is build-time only and not part of the standalone server.
@@ -133,9 +126,6 @@ than it is.
   read every private capture.
 - **Revocation waits for expiry.** A session revoked in Janua keeps working in
   eido until its token expires; eido does not check revocation.
-- **The capture page crashes when the 3D canvas mounts.** See the HDR/CSP
-  item in Known issues: the blocked HDR throws once `<Canvas>` mounts, and
-  switching tabs then crashes the page.
 - Python dependency note: `sqlalchemy` is pinned `<2.1`, because 2.1 drops
   greenlet from the default install and `sqlalchemy.ext.asyncio` then fails to
   import.
@@ -298,10 +288,9 @@ The single, current pending-work list for this repository (verified against
 
 | # | Item | Why it matters | Priority | Kind | Link |
 |---|------|----------------|----------|------|------|
-| 1 | GPU capacity for reconstruction, and a runnable 3DGS stage | No capture has produced a `.spz` in production. The cluster has no GPU node, the orchestration worker shells `docker run --gpus all` from a CPU-only pod, and the 3DGS trainer calls a module that does not exist | P1 | owner (GPU capacity), eng (trainer and dispatch) | [Current Status](#current-status-2026-10-02) |
+| 1 | Hosted GPU capacity and dispatch | Production GPU dispatch and an end-to-end capture remain unverified. The local workflow uses the pinned Splatfacto trainer. | P1 | owner (GPU capacity), eng (dispatch and verification) | [Local capture workflow](docs/local-splat-capture.md) |
 | 2 | Provision R2 storage and the Janua service client | Uploads and the Factlas hand-off cannot complete in production without them (unprovisioned at the last recorded check, 2026-07-10) | P1 | owner | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) |
 | 3 | Register eido's own Janua client with the `eido-api` audience | Only first-party `janua.dev` session tokens are accepted (default `JANUA_AUDIENCES`). `eido-api` is reserved in Janua since 2026-11-17 (`reserved_oauth_boundaries.py`, platform admin only) and no client carries it; once eido's client is registered with it, add it to `JANUA_AUDIENCES`. OAuth-client and machine tokens need it | P2 | owner | [janua `ISSUER_AND_JWKS.md`](https://github.com/madfam-org/janua/blob/main/docs/reference/ISSUER_AND_JWKS.md) |
-| 4 | Self-host the viewer's HDR environment map | `/capture/[id]` stays on its loading fallback because the CSP blocks drei's third-party HDR; serve it from `public/` or `cdn.eido.cam` rather than widening the CSP | P2 | eng | [Known issues](#known-issues) |
 | 5 | Re-verify production health | Deployment state in this README is "last known good" from 2026-07-10, not re-checked | P2 | owner | [Current Status](#current-status-2026-10-02) |
 | 6 | Component tests for `apps/web` | Its tests are the image-optimizer config guard and the scene-tier check; no component renders under test | P3 | eng | `apps/web/tests/` |
 | 7 | A live smoke for `/_next/image` → 404 | The invariant is tested in config and was checked once against a standalone build (#25), not after each deploy | P3 | eng | [Web stack](#web-stack-and-security-invariants) |

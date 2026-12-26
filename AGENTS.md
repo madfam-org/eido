@@ -87,11 +87,9 @@ Two distinctions the code depends on:
   `domains`, and `/_next/image` answers 404. Nothing may import `next/image`
   without revisiting this. Enforced by `apps/web/tests/next-config.test.mjs`
   (`pnpm test`, CI step "Config guard").
-- **Known bug, not yet fixed:** the CSP `connect-src` blocks drei's
-  `<Environment preset="studio">` HDR (fetched from `raw.githack.com`), so
-  `/capture/[id]` stays on its `<Loader />` fallback. Fix it by self-hosting
-  the HDR, not by allowing the third-party origin in the CSP. Details are in
-  `README.md` → Known issues.
+- **Capture viewer recovery:** keep lighting local to the renderer. Preserve
+  capture metadata on viewer failure and allow retries. An invalid splat can
+  fall back to the capture's mesh when one is available.
 - API dependency notes: `sqlalchemy` is pinned `<2.1`. Token verification uses
   PyJWT (`apps/api/src/eido_api/auth.py`): the JWKS key is picked by `kid`
   when the token names one, `["RS256"]` only, `exp` required, 30 s leeway, and
@@ -127,7 +125,7 @@ Two distinctions the code depends on:
 - **Known limits** (not fixed; see `README.md` → Known limits): CDN artifacts
   are public by URL whatever `is_public` says; `eido:admin` is per
   organization in Janua but global in eido; a session revoked in Janua works
-  until it expires; the capture page crashes when the 3D canvas mounts.
+  until it expires.
 
 ## Pending work
 
@@ -149,10 +147,13 @@ place.
 ## Verification
 
 - API: `cd apps/api && ruff check src/ && mypy src/eido_api/ --ignore-missing-imports && pytest tests/`
-- Pipeline stages: `pytest services/spz-compress/tests/ services/media-prep/tests/`
+- Pipeline stages: `pytest services/spz-compress/tests/ services/media-prep/tests/ services/colmap-sfm/tests/ services/gaussian-splatting/tests/ services/metric-qa/tests/`
+- Local stills, video and SPZ workflow: [local capture guide](docs/local-splat-capture.md).
+  Keep specimen identity and scale in the [metric QA record](docs/metric-qa.md).
 - Web: `cd apps/web && pnpm lint && pnpm tsc --noEmit && pnpm test`
 - No test is skipped or marked flaky. `apps/web` has no component tests; its
-  tests are the config guard, the scene-tier check (`tests/scene-tier.test.mjs`:
+  tests cover local report validation (`tests/metric-qa.test.mjs`), the config guard,
+  the scene-tier check (`tests/scene-tier.test.mjs`:
   the vendored `@madfam/scene-tier` is unedited, and the capture viewer's tool-mode
   decision) and the link preview (`tests/link-preview.test.mjs`: the picture and
   its tags, from `src/lib/siteMetadata.js`; a page that shows one capture opts out).
